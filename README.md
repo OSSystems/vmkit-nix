@@ -18,7 +18,7 @@ vmkit = { git = "https://github.com/OSSystems/vmkit-nix", tag = "v0.2.0" }
 | `ch` | The cloud-hypervisor command line from a typed `Vm` (kernel or firmware boot, disks, taps, vsock, serial, virtiofs shares, virtio-mem); the REST API `Client` (`info`, `resize_memory`, `power_button`); `dial_guest`, the host side of the vsock `CONNECT` handshake. |
 | `vsock` | The guest side of vsock: `dial` the host, `listen` for it. |
 | `control` | The guest-to-host control channel: one JSON request line, one reply line, and the `stats` request the memory policy reads. Callers add their own operations and reply fields. |
-| `memory` | The elastic memory policy: guests boot small and grow or shrink 1 GiB at a time through virtio-mem by their memory pressure, keeping the host's reserve. `Status` is what one pool of VMs publishes so the other pools on the host account for it. |
+| `memory` | The elastic memory policy: guests boot small and grow or shrink 1 GiB at a time through virtio-mem by their memory pressure, short of what they have to spare, keeping the host's reserve. `Status` is what one pool of VMs publishes so the other pools on the host account for it. |
 | `virtiofs` | virtiofsd arguments, and `store_view`: a store holding exactly one Nix closure, so a guest sees its system and nothing else of the host's store. |
 | `tap` | Persistent taps an unprivileged cloud-hypervisor can open. |
 | `hostutil` | Accounts, systemd unit state, load, meminfo, atomic writes. |

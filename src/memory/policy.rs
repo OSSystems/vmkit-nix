@@ -9,6 +9,9 @@ pub const MIB: i64 = 1 << 20;
 pub const GIB: i64 = 1 << 30;
 /// How much memory one plug or unplug moves.
 pub const MEMORY_STEP: i64 = GIB;
+/// Available memory above which pressure isn't the guest running short: a
+/// cgroup at its own limit stalls too, and no plug relieves it.
+pub const PRESSURE_HEADROOM: i64 = 4 * GIB;
 /// How old guest stats may be before memory stops changing.
 pub const STATS_STALE: SignedDuration = SignedDuration::from_secs(10);
 /// How long a guest must have had spare memory and no pressure before
@@ -59,10 +62,11 @@ impl GuestStats {
         self.mem_available_kib.saturating_mul(1024)
     }
 
-    /// Whether the guest needs more memory.
+    /// Whether the guest needs more memory: little is available, or tasks
+    /// stall on it with less than [`PRESSURE_HEADROOM`] available.
     #[must_use]
     pub fn pressured(&self) -> bool {
-        self.psi_some_avg10 > 5.0 || self.available() < GIB
+        self.available() < GIB || (self.psi_some_avg10 > 5.0 && self.available() < PRESSURE_HEADROOM)
     }
 
     /// Whether the guest could give memory back.
@@ -270,6 +274,31 @@ mod tests {
         SignedDuration::from_secs(secs)
     }
 
+    /// A cgroup at its own limit keeps the pressure up whatever is plugged:
+    /// the VM stops growing once it has memory to spare.
+    #[test]
+    fn a_stalled_cgroup_does_not_grow_the_vm_to_its_ceiling() {
+        let mut vm = VmMemory::new(2 * GIB, 125 * GIB);
+        let host = HostMemory { available: 120 * GIB, reserve: 12 * GIB, pending: 0 };
+        let used = 3 * GIB / 2;
+        for tick in 0..200 {
+            let now = at(tick * 2);
+            vm.observe(GuestStats {
+                mem_available_kib: (vm.actual_bytes - used) / 1024,
+                mem_total_kib: vm.actual_bytes / 1024,
+                psi_some_avg10: 60.0,
+                psi_full_avg10: 0.0,
+                received_at: now,
+            });
+            let (action, target) = decide(&vm, host, now);
+            if action == Action::Plug {
+                vm.grant(vm.actual_bytes, target, now);
+                vm.actual_bytes = target;
+            }
+        }
+        assert_eq!(vm.actual_bytes, 6 * GIB, "4 GiB to spare is enough");
+    }
+
     type Case = (&'static str, Box<dyn Fn(&mut VmMemory)>, HostMemory, Action, i64);
 
     #[test]
@@ -288,6 +317,20 @@ mod tests {
         let cases: Vec<Case> = vec![
             ("psi plugs a step", Box::new(move |v| v.stats = Some(stats(2, 6.0))), roomy, Action::Plug, 5 * GIB),
             ("low available plugs", Box::new(move |v| v.stats = Some(stats(0, 0.0))), roomy, Action::Plug, 5 * GIB),
+            (
+                "psi just below the headroom plugs",
+                Box::new(move |v| v.stats = Some(stats(3, 60.0))),
+                roomy,
+                Action::Plug,
+                5 * GIB,
+            ),
+            (
+                "psi with memory to spare holds",
+                Box::new(move |v| v.stats = Some(stats(4, 60.0))),
+                roomy,
+                Action::Hold,
+                4 * GIB,
+            ),
             (
                 "plug capped at hotplug size",
                 Box::new(move |v| {
