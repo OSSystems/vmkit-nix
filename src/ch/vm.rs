@@ -48,6 +48,10 @@ pub struct Disk {
     pub read_only: bool,
     /// Opens the image with `O_DIRECT`.
     pub direct: bool,
+    /// How many request queues the guest has for it, each served by a
+    /// thread of its own; no more than the VM's vCPUs is of use. 0 leaves
+    /// it to cloud-hypervisor, which gives one.
+    pub queues: u32,
 }
 
 /// A network device on a tap.
@@ -103,6 +107,9 @@ impl Vm {
                 }
                 if d.direct {
                     disk += ",direct=on";
+                }
+                if d.queues > 0 {
+                    disk = format!("{disk},num_queues={}", d.queues);
                 }
                 disk + ",image_type=raw"
             }));
@@ -190,7 +197,7 @@ mod tests {
             nested: true,
             memory_mib: 1024,
             disks: vec![
-                Disk { path: "/disk".into(), ..Disk::default() },
+                Disk { path: "/disk".into(), queues: 2, ..Disk::default() },
                 Disk { path: "/seed".into(), read_only: true, ..Disk::default() },
             ],
             ..Vm::default()
@@ -210,7 +217,7 @@ mod tests {
                 "--balloon",
                 "free_page_reporting=on",
                 "--disk",
-                "path=/disk,image_type=raw",
+                "path=/disk,num_queues=2,image_type=raw",
                 "path=/seed,readonly=on,image_type=raw",
                 "--serial",
                 "off",
